@@ -607,16 +607,13 @@
           <button id="btn-next-rundown" class="px-1.5 py-0.5 rounded bg-sky-700 hover:bg-sky-600 border border-sky-400/60 text-white font-bold text-[9px] active:scale-95 transition" title="Lompat ke segmen rundown berikutnya">Next ⏭</button>
         </div>
       </div>
-      <div id="yt-mini-bar" class="hidden fixed bottom-3 right-3 w-64 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-slate-600 bg-slate-950 shadow-2xl" style="z-index:50;" role="region" aria-label="Audio event" aria-live="polite">
-        <div class="flex items-center justify-between gap-2 border-b border-slate-700 px-2.5 py-1.5">
-          <div class="min-w-0">
-            <div id="yt-status-label" class="truncate text-[11px] font-bold text-white"></div>
-            <div id="yt-track-sub" class="truncate text-[9px] text-slate-300"></div>
-          </div>
-          <a id="btn-yt-open" href="#" target="_blank" rel="noopener noreferrer" class="shrink-0 text-[10px] font-bold text-sky-300 hover:text-sky-200">Buka YT ↗</a>
-        </div>
-        <div id="yt-player-slot" class="aspect-video w-full bg-black"></div>
-        <button id="btn-yt-play" type="button" class="w-full px-2.5 py-1.5 text-left text-[10px] font-bold text-amber-200 hover:bg-slate-800">Jika tidak terdengar, klik untuk coba putar dengan suara</button>
+      <!-- Invisible-to-UI YouTube Auto-Play Container (kept inside viewport at low z-index so browsers don't throttle playback!) -->
+      <div id="yt-mini-bar" class="fixed bottom-0 right-0 w-[200px] h-[112px] opacity-[0.005] pointer-events-none overflow-hidden" style="z-index:-1;" aria-hidden="true">
+        <div id="yt-player-slot" class="w-full h-full"></div>
+        <span id="yt-status-label" class="hidden"></span>
+        <span id="yt-track-sub" class="hidden"></span>
+        <button id="btn-yt-play" class="hidden"></button>
+        <a id="btn-yt-open" href="#" class="hidden"></a>
       </div>
       <div id="live-multiview-box" class="shrink-0 w-full max-w-[960px] mx-auto flex flex-col bg-[#8a96a3] p-[2px] gap-[2px] overflow-hidden shadow-2xl rounded-[2px]">
         <!-- Top Row: Preview (Left 50%) | Program (Right 50%) -->
@@ -3868,7 +3865,7 @@
           if (L.recSeconds === 0 && !(_rdNow && (_rdNow.ytId || _rdNow.silent))) SFX.startEventAudio(state.currentJob.ev.id);
           else SFX.setMuted(SFX.muted);
           if (window.YTAudio && _rdNow && _rdNow.ytId && L.recSeconds === 0) {
-            window.YTAudio.play(_rdNow.ytId, _rdNow.ytVol || 82, Boolean(_rdNow.ytLoop), _rdNow.title);
+            window.YTAudio.play(_rdNow.ytId, _rdNow.ytVol || 82, Boolean(_rdNow.ytLoop), _rdNow.title, false, _rdNow.localMp3 || '');
           }
           if (window.updateRundownBar) window.updateRundownBar();
           toast('● REC AKTIF! Acara sedang direkam.', 'ok');
@@ -4476,13 +4473,10 @@
           const lbl = $('yt-status-label');
           const subEl = $('yt-track-sub');
           const openBtn = $('btn-yt-open');
-          if (bar) bar.classList.toggle('hidden', !showBar);
-          if (lbl) lbl.textContent = status || '';
+          // Keep behind-UI container mounted in viewport for reliable autoplay
+          if (lbl && status) lbl.textContent = status;
           if (subEl && sub !== undefined) subEl.textContent = sub;
-          if (openBtn) {
-            openBtn.classList.toggle('hidden', !videoId);
-            if (videoId) openBtn.href = `https://youtu.be/${encodeURIComponent(videoId)}`;
-          }
+          if (openBtn && videoId) openBtn.href = `https://youtu.be/${videoId}`;
         },
         buildIframe(videoId, loop, mute) {
           const slot = $('yt-player-slot');
@@ -4492,14 +4486,12 @@
           frame.width = '200';
           frame.height = '112';
           frame.className = 'w-full h-full border-0 block';
-          frame.title = `YouTube: ${this.currentTitle || 'audio event'}`;
           frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
           frame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
           frame.setAttribute('allowfullscreen', '');
           const params = [
             'autoplay=1',
             'playsinline=1',
-            'controls=1',
             'rel=0',
             'modestbranding=1',
             mute ? 'mute=1' : 'mute=0'
@@ -4508,20 +4500,38 @@
           frame.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?${params.join('&')}`;
           slot.appendChild(frame);
         },
-        play(videoId, vol = 82, loop = false, title = '', forceReload = false) {
-          if (!videoId) { this.stop(); return; }
+        audioEl: null,
+        play(videoId, vol = 82, loop = false, title = '', forceReload = false, localMp3 = '') {
+          if (!videoId && !localMp3) { this.stop(); return; }
           this.currentVol = vol;
           this.currentLoop = loop;
           if (title) this.currentTitle = title;
           this.isMuted = Boolean(SFX.muted);
-          this.setUI(
-            `🎵 ${this.currentTitle || 'Audio YouTube'}`,
-            'Player bisa diklik jika autoplay ditahan browser.',
-            true,
-            videoId
-          );
-          if (!forceReload && this.currentId === videoId) return;
-          this.currentId = videoId;
+          const key = localMp3 || videoId;
+          if (!forceReload && this.currentId === key) return;
+          this.stop();
+          this.currentId = key;
+          // Try self-hosted local MP3 first (100% reliable autoplay on GitHub Pages!)
+          if (localMp3) {
+            const a = new Audio(localMp3);
+            a.loop = Boolean(loop);
+            a.volume = Math.max(0, Math.min(1, vol / 100));
+            a.muted = this.isMuted;
+            this.audioEl = a;
+            a.onerror = () => {
+              if (this.audioEl === a) {
+                this.audioEl = null;
+                if (videoId) this.buildIframe(videoId, loop, this.isMuted);
+              }
+            };
+            a.play().catch(() => {
+              if (this.audioEl === a && videoId) {
+                this.audioEl = null;
+                this.buildIframe(videoId, loop, this.isMuted);
+              }
+            });
+            return;
+          }
           this.buildIframe(videoId, loop, this.isMuted);
         },
         togglePlay() {
@@ -4530,17 +4540,19 @@
           if (SFX.muted) { SFX.setMuted(false); $('icon-sound').textContent = '🔊'; }
           this.isMuted = false;
           this.buildIframe(this.currentId, this.currentLoop, false);
-          this.setUI(`🎵 ${this.currentTitle || 'Audio YouTube'}`, 'Mencoba memutar audio lagi...', true, this.currentId);
+          this.setUI(`🎵 ${this.currentTitle || 'Audio YouTube'}`, 'Memuat ulang audio YouTube...', true, this.currentId);
         },
         stop() {
           this.currentId = null;
+          if (this.audioEl) { try { this.audioEl.pause(); this.audioEl.currentTime = 0; } catch (e) {} this.audioEl = null; }
           const slot = $('yt-player-slot');
           if (slot) slot.innerHTML = '';
           this.setUI('', '', false);
         },
         setMuted(muted) {
           this.isMuted = Boolean(muted);
-          if (this.currentId) {
+          if (this.audioEl) { this.audioEl.muted = this.isMuted; return; }
+          if (this.currentId && !this.currentId.endsWith('.mp3')) {
             this.buildIframe(this.currentId, this.currentLoop, this.isMuted);
           }
         }
@@ -4551,16 +4563,16 @@
       const EVENT_RUNDOWNS = {
         konser: [
           { title: 'Opening MC & Cek Suara', tip: 'Mulai dari Cam Wide, lalu Preview Cam Master.' },
-          { title: 'Band 1 · Indie Pop', tip: 'Mainkan Jimmy Jib & sesekali Cam Drum.', ytId: 'Z0QD4dcBC4k', ytVol: 88, ytLoop: true },
+          { title: 'Band 1 · Indie Pop', tip: 'Mainkan Jimmy Jib & sesekali Cam Drum.', ytId: 'Z0QD4dcBC4k', localMp3: 'audio/konser_band1.mp3', ytVol: 88, ytLoop: true },
           { title: 'Transisi MC & Sapa Penonton', tip: 'Fokus Cam Master & lempar ke Cam Audience.' },
-          { title: 'Band 2 · Jakarta Funk', tip: 'Potong cepat antara Band, Candid & FPV Drone.', ytId: 'Zhfpfr2_uXY', ytVol: 88, ytLoop: true },
-          { title: 'Band 3 · Garuda Rock', tip: 'Pakai angle dinamis & Cinematic.', ytId: 'QCr6Wg8HQ9M', ytVol: 88, ytLoop: true },
+          { title: 'Band 2 · Jakarta Funk', tip: 'Potong cepat antara Band, Candid & FPV Drone.', ytId: 'Zhfpfr2_uXY', localMp3: 'audio/konser_band2.mp3', ytVol: 88, ytLoop: true },
+          { title: 'Band 3 · Garuda Rock', tip: 'Pakai angle dinamis & Cinematic.', ytId: 'QCr6Wg8HQ9M', localMp3: 'audio/konser_band3.mp3', ytVol: 88, ytLoop: true },
           { title: 'Encore & Closing', tip: 'Akhiri dengan Cam Wide / Audience ramai.' }
         ],
         maulid: [
-          { title: 'Pembukaan MC', tip: 'Gunakan Sub Master lalu Master untuk MC.', ytId: 'pCbaR4uUG4s', ytVol: 90, ytLoop: false },
-          { title: 'Hadroh & Qosidah', tip: 'Sorot tim Hadroh, Jimmy Jib & Candid ornamen.', ytId: 'ORc0-XAPLqg', ytVol: 88, ytLoop: true },
-          { title: 'Mahalul Qiyam (Berdiri)', tip: 'Ambil Jamaah berdiri + Master Follow.', ytId: '4kb6K6u9EhI', ytVol: 90, ytLoop: false },
+          { title: 'Pembukaan MC', tip: 'Gunakan Sub Master lalu Master untuk MC.', ytId: 'pCbaR4uUG4s', localMp3: 'audio/maulid_mc.mp3', ytVol: 90, ytLoop: false },
+          { title: 'Hadroh & Qosidah', tip: 'Sorot tim Hadroh, Jimmy Jib & Candid ornamen.', ytId: 'ORc0-XAPLqg', localMp3: 'audio/maulid_hadroh.mp3', ytVol: 88, ytLoop: true },
+          { title: 'Mahalul Qiyam (Berdiri)', tip: 'Ambil Jamaah berdiri + Master Follow.', ytId: '4kb6K6u9EhI', localMp3: 'audio/maulid_qiyam.mp3', ytVol: 90, ytLoop: false },
           { title: 'Tausiyah / Penceramah', tip: 'Aktifkan Follow Pembicara di Cam Master.', silent: true, note: 'Senyap 1 menit' },
           { title: 'Doa Penutup', tip: 'Pindah halus (FADE) ke Jamaah & Sub Master.', silent: true, note: 'Senyap 30 detik' }
         ],
@@ -4572,11 +4584,11 @@
           { title: 'Closing & Foto Bersama', tip: 'Cut ke Wide untuk dokumentasi penuh.' }
         ],
         bola: [
-          { title: 'Walkout Pemain', tip: 'Tahan Cam Wide / Tribun saat pemain masuk.', ytId: 'UPnr4iu6wNo', ytVol: 58, ytLoop: true },
-          { title: 'Kick Off & Babak 1', tip: 'Andalkan Cam Master Follow & Wireless.', ytId: 'UPnr4iu6wNo', ytVol: 62, ytLoop: true },
-          { title: 'Half Time (Istirahat)', tip: 'Putar REPLAY 1/2 atau sorot Tribun.', ytId: 'UPnr4iu6wNo', ytVol: 45, ytLoop: true },
-          { title: 'Kick Off & Babak 2', tip: 'Siaga di Gawang Kanan/Kiri saat serangan!', ytId: 'UPnr4iu6wNo', ytVol: 65, ytLoop: true },
-          { title: 'Full Time & Selesai', tip: 'Ambil selebrasi lalu tutup di Cam Wide.', ytId: 'UPnr4iu6wNo', ytVol: 55, ytLoop: true }
+          { title: 'Walkout Pemain', tip: 'Tahan Cam Wide / Tribun saat pemain masuk.', ytId: 'UPnr4iu6wNo', localMp3: 'audio/bola_suporter.mp3', ytVol: 58, ytLoop: true },
+          { title: 'Kick Off & Babak 1', tip: 'Andalkan Cam Master Follow & Wireless.', ytId: 'UPnr4iu6wNo', localMp3: 'audio/bola_suporter.mp3', ytVol: 62, ytLoop: true },
+          { title: 'Half Time (Istirahat)', tip: 'Putar REPLAY 1/2 atau sorot Tribun.', ytId: 'UPnr4iu6wNo', localMp3: 'audio/bola_suporter.mp3', ytVol: 45, ytLoop: true },
+          { title: 'Kick Off & Babak 2', tip: 'Siaga di Gawang Kanan/Kiri saat serangan!', ytId: 'UPnr4iu6wNo', localMp3: 'audio/bola_suporter.mp3', ytVol: 65, ytLoop: true },
+          { title: 'Full Time & Selesai', tip: 'Ambil selebrasi lalu tutup di Cam Wide.', ytId: 'UPnr4iu6wNo', localMp3: 'audio/bola_suporter.mp3', ytVol: 55, ytLoop: true }
         ]
       };
 
@@ -4630,8 +4642,8 @@
             if (SFX.ambTimer) SFX.stopEventAudio();
           } else if (rd.current.ytId) {
             if (SFX.ambTimer) SFX.stopEventAudio();
-            if (YTAudio.currentId !== rd.current.ytId) {
-              YTAudio.play(rd.current.ytId, rd.current.ytVol || 82, Boolean(rd.current.ytLoop), rd.current.title);
+            if (YTAudio.currentId !== (rd.current.localMp3 || rd.current.ytId)) {
+              YTAudio.play(rd.current.ytId, rd.current.ytVol || 82, Boolean(rd.current.ytLoop), rd.current.title, false, rd.current.localMp3 || '');
             }
           } else {
             YTAudio.stop();
@@ -4665,7 +4677,7 @@
           SFX.stopEventAudio();
         } else if (nextSeg.ytId && L.recording) {
           if (SFX.ambTimer) SFX.stopEventAudio();
-          if (window.YTAudio) window.YTAudio.play(nextSeg.ytId, nextSeg.ytVol || 82, Boolean(nextSeg.ytLoop), nextSeg.title);
+          if (window.YTAudio) window.YTAudio.play(nextSeg.ytId, nextSeg.ytVol || 82, Boolean(nextSeg.ytLoop), nextSeg.title, false, nextSeg.localMp3 || '');
         } else if (!nextSeg.ytId && L.recording) {
           if (window.YTAudio) window.YTAudio.stop();
           SFX.startEventAudio(state.currentJob.ev.id);
