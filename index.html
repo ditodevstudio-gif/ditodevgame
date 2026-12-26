@@ -607,13 +607,16 @@
           <button id="btn-next-rundown" class="px-1.5 py-0.5 rounded bg-sky-700 hover:bg-sky-600 border border-sky-400/60 text-white font-bold text-[9px] active:scale-95 transition" title="Lompat ke segmen rundown berikutnya">Next ⏭</button>
         </div>
       </div>
-      <!-- Invisible-to-UI YouTube Auto-Play Container (kept inside viewport at low z-index so browsers don't throttle playback!) -->
-      <div id="yt-mini-bar" class="fixed bottom-0 right-0 w-[200px] h-[112px] opacity-[0.005] pointer-events-none overflow-hidden" style="z-index:-1;" aria-hidden="true">
-        <div id="yt-player-slot" class="w-full h-full"></div>
-        <span id="yt-status-label" class="hidden"></span>
-        <span id="yt-track-sub" class="hidden"></span>
-        <button id="btn-yt-play" class="hidden"></button>
-        <a id="btn-yt-open" href="#" class="hidden"></a>
+      <div id="yt-mini-bar" class="hidden fixed bottom-3 right-3 w-64 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-slate-600 bg-slate-950 shadow-2xl" style="z-index:50;" role="region" aria-label="Audio event" aria-live="polite">
+        <div class="flex items-center justify-between gap-2 border-b border-slate-700 px-2.5 py-1.5">
+          <div class="min-w-0">
+            <div id="yt-status-label" class="truncate text-[11px] font-bold text-white"></div>
+            <div id="yt-track-sub" class="truncate text-[9px] text-slate-300"></div>
+          </div>
+          <a id="btn-yt-open" href="#" target="_blank" rel="noopener noreferrer" class="shrink-0 text-[10px] font-bold text-sky-300 hover:text-sky-200">Buka YT ↗</a>
+        </div>
+        <div id="yt-player-slot" class="aspect-video w-full bg-black"></div>
+        <button id="btn-yt-play" type="button" class="w-full px-2.5 py-1.5 text-left text-[10px] font-bold text-amber-200 hover:bg-slate-800">Jika tidak terdengar, klik untuk coba putar dengan suara</button>
       </div>
       <div id="live-multiview-box" class="shrink-0 w-full max-w-[960px] mx-auto flex flex-col bg-[#8a96a3] p-[2px] gap-[2px] overflow-hidden shadow-2xl rounded-[2px]">
         <!-- Top Row: Preview (Left 50%) | Program (Right 50%) -->
@@ -4473,10 +4476,13 @@
           const lbl = $('yt-status-label');
           const subEl = $('yt-track-sub');
           const openBtn = $('btn-yt-open');
-          // Keep behind-UI container mounted in viewport for reliable autoplay
-          if (lbl && status) lbl.textContent = status;
+          if (bar) bar.classList.toggle('hidden', !showBar);
+          if (lbl) lbl.textContent = status || '';
           if (subEl && sub !== undefined) subEl.textContent = sub;
-          if (openBtn && videoId) openBtn.href = `https://youtu.be/${videoId}`;
+          if (openBtn) {
+            openBtn.classList.toggle('hidden', !videoId);
+            if (videoId) openBtn.href = `https://youtu.be/${encodeURIComponent(videoId)}`;
+          }
         },
         buildIframe(videoId, loop, mute) {
           const slot = $('yt-player-slot');
@@ -4486,12 +4492,14 @@
           frame.width = '200';
           frame.height = '112';
           frame.className = 'w-full h-full border-0 block';
+          frame.title = `YouTube: ${this.currentTitle || 'audio event'}`;
           frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
           frame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
           frame.setAttribute('allowfullscreen', '');
           const params = [
             'autoplay=1',
             'playsinline=1',
+            'controls=1',
             'rel=0',
             'modestbranding=1',
             mute ? 'mute=1' : 'mute=0'
@@ -4508,7 +4516,7 @@
           this.isMuted = Boolean(SFX.muted);
           this.setUI(
             `🎵 ${this.currentTitle || 'Audio YouTube'}`,
-            'Tap Play di video jika browser menahan suara, atau klik ↗ Buka YT',
+            'Player bisa diklik jika autoplay ditahan browser.',
             true,
             videoId
           );
@@ -4522,7 +4530,7 @@
           if (SFX.muted) { SFX.setMuted(false); $('icon-sound').textContent = '🔊'; }
           this.isMuted = false;
           this.buildIframe(this.currentId, this.currentLoop, false);
-          this.setUI(`🎵 ${this.currentTitle || 'Audio YouTube'}`, 'Memuat ulang audio YouTube...', true, this.currentId);
+          this.setUI(`🎵 ${this.currentTitle || 'Audio YouTube'}`, 'Mencoba memutar audio lagi...', true, this.currentId);
         },
         stop() {
           this.currentId = null;
